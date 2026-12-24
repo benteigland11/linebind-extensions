@@ -1,0 +1,19 @@
+# Build & packaging outputs
+dist/
+*.lbext
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.venv/
+venv/
+
+# Node / Wrangler local state
+node_modules/
+.wrangler/
+
+# OS & editor clutter
+.DS_Store
+Thumbs.db

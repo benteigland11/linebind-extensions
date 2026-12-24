@@ -1,0 +1,65 @@
+name: Extension PR Check
+
+on:
+  pull_request:
+    paths:
+      - "extensions/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify-and-package:
+    name: Verify Extensions & Dry-Run Catalog
+    runs-on: ubuntu-latest
+    env:
+      SDK_REPO: ${{ vars.LINEBIND_SDK_REPO || 'benteigland11/linebind-extension-sdk' }}
+      SDK_DIR: ${{ runner.temp }}/linebind-extension-sdk
+    steps:
+      - name: Checkout registry
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Lua 5.4 and jsonschema
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4
+          python3 -m pip install --upgrade pip jsonschema
+
+      - name: Clone Linebind Extension SDK
+        run: |
+          git clone --depth 1 "https://github.com/${SDK_REPO}.git" "${SDK_DIR}"
+          test -f "${SDK_DIR}/verify_extension.py"
+          test -f "${SDK_DIR}/linebind-extension.schema.json"
+
+      - name: Strictly verify every extension under extensions/
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ext_dirs=(extensions/*/)
+          if [ "${#ext_dirs[@]}" -eq 0 ]; then
+            echo "Error: No extension directories found under extensions/." >&2
+            exit 1
+          fi
+          for ext_dir in "${ext_dirs[@]}"; do
+            ext_dir="${ext_dir%/}"
+            echo "::group::Verifying ${ext_dir}"
+            python3 "${SDK_DIR}/verify_extension.py" "${ext_dir}" --smoke --strict
+            echo "::endgroup::"
+          done
+
+      - name: Dry-run deterministic .lbext catalog build
+        run: |
+          python3 scripts/build_extension_catalog.py \
+            --source extensions \
+            --out dist/extensions \
+            --schema "${SDK_DIR}/linebind-extension.schema.json"
+          ls -la dist/extensions dist/extensions/packages

@@ -1,0 +1,80 @@
+name: Publish Extension Catalog
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "extensions/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-extension-catalog
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Verify & Publish Catalog to Cloudflare R2
+    runs-on: ubuntu-latest
+    env:
+      SDK_REPO: ${{ vars.LINEBIND_SDK_REPO || 'benteigland11/linebind-extension-sdk' }}
+      SDK_DIR: ${{ runner.temp }}/linebind-extension-sdk
+    steps:
+      - name: Checkout registry
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Set up Node.js (for Wrangler)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install Lua 5.4, jsonschema, and Wrangler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends lua5.4
+          python3 -m pip install --upgrade pip jsonschema
+          npm install -g wrangler
+
+      - name: Clone Linebind Extension SDK
+        run: |
+          git clone --depth 1 "https://github.com/${SDK_REPO}.git" "${SDK_DIR}"
+          test -f "${SDK_DIR}/verify_extension.py"
+          test -f "${SDK_DIR}/linebind-extension.schema.json"
+
+      - name: Strictly verify every extension under extensions/
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ext_dirs=(extensions/*/)
+          if [ "${#ext_dirs[@]}" -eq 0 ]; then
+            echo "Error: No extension directories found under extensions/." >&2
+            exit 1
+          fi
+          for ext_dir in "${ext_dirs[@]}"; do
+            ext_dir="${ext_dir%/}"
+            echo "::group::Verifying ${ext_dir}"
+            python3 "${SDK_DIR}/verify_extension.py" "${ext_dir}" --smoke --strict
+            echo "::endgroup::"
+          done
+
+      - name: Build and upload catalog to Cloudflare R2
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          python3 scripts/build_extension_catalog.py \
+            --source extensions \
+            --out dist/extensions \
+            --base-url https://releases.linebind.com/extensions \
+            --schema "${SDK_DIR}/linebind-extension.schema.json" \
+            --upload \
+            --bucket linebind-releases \
+            --prefix extensions
